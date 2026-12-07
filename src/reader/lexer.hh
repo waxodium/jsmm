@@ -57,4 +57,4 @@ private:
   bool failed_ = false;
 };
 
-} // namespace jsmm::reader
+}

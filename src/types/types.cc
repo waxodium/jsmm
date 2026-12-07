@@ -58,7 +58,6 @@ TypePtr TypeContext::floatType(std::size_t totalBits, std::size_t expBits, std::
 }
 
 TypePtr TypeContext::floatType() {
-  // Default float is 64-bit IEEE 754
   return floatType(64, 11, 52, true);
 }
 
@@ -231,7 +230,7 @@ TypePtr followLinks(TypePtr type) {
   return type;
 }
 
-} // namespace
+}
 
 TypeLayout layoutOf(TypePtr type) {
   type = followLinks(std::move(type));
@@ -241,8 +240,8 @@ TypeLayout layoutOf(TypePtr type) {
   case TypeKind::Boolean: return knownLayout(1, 1);
   case TypeKind::Integer: {
     if (type->length == 0) return {};
-    std::uint64_t size = (type->length + 7) / 8;  // round up to whole bytes
-    if (size > 8) size = 8;                       // widths above 64 bits use 64-bit cells
+    std::uint64_t size = (type->length + 7) / 8;
+    if (size > 8) size = 8;
     return knownLayout(size, size < 8 ? floorPowerOfTwo(size) : 8);
   }
   case TypeKind::Float: {
@@ -309,4 +308,4 @@ std::uint64_t fieldOffset(TypePtr type, std::size_t index) {
   return 0;
 }
 
-} // namespace jsmm::types
+}

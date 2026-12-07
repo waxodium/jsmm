@@ -53,7 +53,7 @@ void appendUtf8(std::string &out, unsigned long codePoint) {
   }
 }
 
-} // namespace
+}
 
 Lexer::Lexer(std::string_view source) : source_(source) {}
 
@@ -353,4 +353,4 @@ void Lexer::finish(Token &token, TokenKind kind, std::size_t startOffset,
   token.end = position();
 }
 
-} // namespace jsmm::reader
+}

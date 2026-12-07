@@ -134,7 +134,7 @@ void emitMemcmp(EmitContext &context, const CallExpr &call) {
   context.emitMemcmp(call.arguments[0], call.arguments[1], call.arguments[2]);
 }
 
-} // namespace
+}
 
 void declareAlloc(BuiltinRegistry &registry) {
   registry.declare({"alloc", false, 1, inferAlloc, emitAlloc});
@@ -156,4 +156,4 @@ void declareMemcmp(BuiltinRegistry &registry) {
   registry.declare({"memcmp", false, 3, inferMemcmp, emitMemcmp});
 }
 
-} // namespace jsmm::builtins
+}

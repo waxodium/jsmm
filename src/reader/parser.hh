@@ -90,4 +90,4 @@ private:
   std::size_t index_ = 0;
 };
 
-} // namespace jsmm::reader
+}

@@ -70,10 +70,10 @@ void emitCat(EmitContext &context, const CallExpr &call) {
   context.clearResult();
 }
 
-} // namespace
+}
 
 void declareCat(BuiltinRegistry &registry) {
   registry.declare({"cat", true, 0, inferCat, emitCat});
 }
 
-} // namespace jsmm::builtins
+}

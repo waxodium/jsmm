@@ -73,7 +73,7 @@ void emitSyscallExpression(EmitContext &context, const CallExpr &call) {
   context.emitSyscall(call);
 }
 
-} // namespace
+}
 
 void declareSyscall(BuiltinRegistry &registry) {
   registry.declare({"syscall", true, 1, inferSyscall, emitSyscallExpression});
@@ -87,4 +87,4 @@ void declareAlignof(BuiltinRegistry &registry) {
   registry.declare({"alignof", false, 1, inferAlignof, emitAlignof});
 }
 
-} // namespace jsmm::builtins
+}

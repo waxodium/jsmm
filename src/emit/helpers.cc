@@ -36,4 +36,4 @@ std::string HelperRegistry::assemble() const {
   return text;
 }
 
-} // namespace jsmm::emit
+}

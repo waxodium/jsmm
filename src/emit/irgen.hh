@@ -1,6 +1,7 @@
 #pragma once
 
 #include "builtins/builtin.hh"
+#include "mode/config.hh"
 #include "reader/ast.hh"
 #include "types/checker.hh"
 #include "types/types.hh"
@@ -12,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace jsmm::emit {
@@ -61,11 +63,9 @@ private:
 
   struct Scope {
     std::unordered_map<std::string, Slot> slots;
-    // Ownership tracking:
-    //  - owned: the scope owns the object and must destroy it on exit
-    //  - borrowed: a non-owning borrow
-    //  - moved_from: the binding was moved from
     std::unordered_map<std::string, bool> ownership;
+    std::unordered_set<std::string> movedFrom;
+    std::vector<std::string> order;
   };
 
   struct Loop {
@@ -117,14 +117,9 @@ private:
   llvm::Type *floatStorageType(types::TypePtr type) const;
   bool isBfloat16(types::TypePtr type) const;
 
-  // Generic float bit-layout pack/unpack for user-definable float<> types.
-  // Arithmetic is performed in f64 cells; these convert between the f64 cell
-  // and the packed target layout at store/load boundaries.
   llvm::Value *packFloatToLayout(llvm::Value *value, types::TypePtr type) const;
   llvm::Value *unpackFloatFromLayout(llvm::Value *bits, types::TypePtr type) const;
 
-  // Round an f64 cell to the target float bit-layout (hardware-accurate
-  // rounding at the declared width).
   llvm::Value *roundFloatToLayout(llvm::Value *value, types::TypePtr type) const;
 
   bool isReferenceValue(types::TypePtr type) const;
@@ -136,6 +131,12 @@ private:
   llvm::BasicBlock *createBlock(const llvm::Twine &name);
   void beginScope();
   void endScope();
+  void destroyScopeOwned(Scope &scope);
+  bool ownershipEnabled() const;
+  bool isAllocationExpression(const reader::ExprPtr &expression) const;
+  bool claimOwnership(const reader::ExprPtr &expression);
+  void transferOwnership(const reader::ExprPtr &target, const reader::ExprPtr &source);
+  void markBindingMovedFrom(const reader::ExprPtr &expression);
   Slot *lookupSlot(const std::string &name);
   long long allocateSlot();
   llvm::AllocaInst *slotAlloca(long long index, types::TypePtr type);
@@ -250,16 +251,17 @@ private:
   llvm::BasicBlock *returnBlock_ = nullptr;
   llvm::Value *returnSlot_ = nullptr;
   types::TypePtr returnType_;
-  llvm::Value *fatPtrSlot_ = nullptr;      // hidden fat.ptr slot
-  llvm::Value *fatLenSlot_ = nullptr;      // hidden fat.len slot
-  llvm::Value *fatPtrValue_ = nullptr;     // fat.ptr value
-  llvm::Value *fatLenValue_ = nullptr;     // fat.len value
+  llvm::Value *fatPtrSlot_ = nullptr;
+  llvm::Value *fatLenSlot_ = nullptr;
+  llvm::Value *fatPtrValue_ = nullptr;
+  llvm::Value *fatLenValue_ = nullptr;
   std::vector<Loop> loops_;
   std::vector<Label> labels_;
   std::string pendingLoopLabel_;
+  mode::Mode currentMode_ = mode::kDefaultMode;
   bool generatingEntry_ = false;
   EmitValue lastValue_;
   int unionBlockCounter_ = 0;
 };
 
-} // namespace jsmm::emit
+}

@@ -18,10 +18,8 @@ struct ModeSpec {
   Capabilities capabilities;
 };
 
-// Unsafe mode policy (all capabilities enabled)
 constexpr ModeSpec kUnsafePolicy{Mode::Unsafe, Capabilities{true, true, true}};
 
-// Safe mode policy (capabilities gated by mode checks)
 constexpr ModeSpec kSafePolicy{Mode::Safe, Capabilities{false, false, false}};
 
 const ModeSpec &policyFor(Mode mode);
@@ -30,4 +28,4 @@ bool looksLikeDirective(std::string_view raw);
 std::string_view directiveName(std::string_view raw);
 std::string availableDirectives();
 
-} // namespace jsmm::mode
+}

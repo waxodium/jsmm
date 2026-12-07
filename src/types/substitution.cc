@@ -65,4 +65,4 @@ TypePtr substitute(TypePtr type, const Substitution &mapping, TypeContext &conte
   }
 }
 
-} // namespace jsmm::types
+}

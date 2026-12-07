@@ -213,4 +213,4 @@ bool Unifier::unify(TypePtr left, TypePtr right) {
   }
 }
 
-} // namespace jsmm::types
+}

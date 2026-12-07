@@ -127,7 +127,6 @@ struct TypeExpr {
   std::size_t intSize = 0;
   bool intSigned = false;
   bool isIntType = false;
-  // Float layout fields (float<totalBits, expBits, mantBits, signed>)
   bool isFloatType = false;
   std::size_t floatTotalBits = 0;
   std::size_t floatExpBits = 0;
@@ -258,7 +257,6 @@ struct StructDeclaration {
   SourceRange range{};
 };
 
-// The expression type wrapper: carries a typed node plus source range.
 struct Expression {
   std::variant<NumberLiteralExpr, StringLiteralExpr, BytesLiteralExpr, IdentifierExpr, CallExpr,
                UnaryExpr, AddressOfExpr, DereferenceExpr, BinaryExpr, AssignmentExpr, MemberExpr,
@@ -283,4 +281,4 @@ struct Program {
   SourceRange range{};
 };
 
-} // namespace jsmm::reader
+}

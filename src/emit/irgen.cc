@@ -43,8 +43,6 @@ double parseNumber(const std::string &spelling) {
   return std::strtod(spelling.c_str(), nullptr);
 }
 
-// Parse an integer literal as int64_t. Returns true on success.
-// Handles decimal, hex (0x), binary (0b), and octal (0o) literals.
 bool parseInteger(const std::string &spelling, int64_t &out) {
   unsigned long long val = 0;
   const char *str = spelling.c_str();
@@ -74,7 +72,7 @@ constexpr long long unionTagString = 2;
 constexpr long long unionTagBoolean = 3;
 constexpr long long unionTagPayload = 4;
 
-} // namespace
+}
 
 types::TypePtr IrGenerator::typeOf(const reader::ExprPtr &expression) const {
   return annotations_->expressionTypes.at(expression.get());
@@ -231,7 +229,6 @@ llvm::Value *IrGenerator::toInt32(llvm::Value *value, bool unsignedValue) const 
 
 IrGenerator::EmitValue IrGenerator::asTyped(llvm::Value *bits, types::TypePtr type) const {
   type = resolve(type);
-  // Only Float and Number kinds use f64 cells. Integers stay as native i64 values.
   if (type != nullptr && (type->kind == TypeKind::Float || type->kind == TypeKind::Number))
     return EmitValue{builder_->CreateBitCast(bits, doubleType_), true};
   return EmitValue{bits, false};
@@ -303,28 +300,24 @@ std::uint64_t IrGenerator::memberOffset(types::TypePtr structType, std::size_t i
   return types::fieldOffset(structType, index);
 }
 
-// Pack an f64 cell into the target float bit-layout, returning an i64 whose low
-// totalBits bits hold the packed layout (sign | exponent | mantissa).
 llvm::Value *IrGenerator::packFloatToLayout(llvm::Value *value, types::TypePtr type) const {
   const std::size_t expBits = type->floatExpBits;
   const std::size_t mantBits = type->floatMantBits;
   const bool signedVal = type->floatSigned;
 
-  // Bit representation of the IEEE double.
   llvm::Value *bits = builder_->CreateBitCast(value, i64Type_);
   llvm::Value *sign = builder_->CreateLShr(bits, i64(63));
   llvm::Value *exp = builder_->CreateAnd(builder_->CreateLShr(bits, i64(52)), i64(0x7FF));
   llvm::Value *mant = builder_->CreateAnd(bits, i64(0x000FFFFFFFFFFFFFULL));
 
   llvm::Value *isZero = builder_->CreateICmpEQ(exp, i64(0));
-  llvm::Value *isSpecial = builder_->CreateICmpEQ(exp, i64(0x7FF)); // inf or nan
+  llvm::Value *isSpecial = builder_->CreateICmpEQ(exp, i64(0x7FF));
 
   const std::uint64_t targetBias = (expBits >= 1) ? ((std::uint64_t(1) << (expBits - 1)) - 1) : 0;
   llvm::Value *bias = i64(targetBias);
   llvm::Value *expFieldMax = i64((std::uint64_t(1) << expBits) - 1);
   llvm::Value *mantFieldMask = i64(((std::uint64_t(1) << mantBits) - 1));
 
-  // unbiased exponent, then add target bias
   llvm::Value *newExp = builder_->CreateAdd(builder_->CreateSub(exp, i64(1023)), bias);
 
   llvm::Value *newMant;
@@ -342,26 +335,21 @@ llvm::Value *IrGenerator::packFloatToLayout(llvm::Value *value, types::TypePtr t
       newMant = builder_->CreateSelect(roundUp, builder_->CreateAdd(newMant, i64(1)), newMant);
     }
   } else {
-    // Wider mantissa than a double: left-shift (cannot add real precision).
     newMant = builder_->CreateShl(mant, i64(mantBits - 52));
   }
 
-  // Mantissa overflow into the hidden bit bumps the exponent.
   llvm::Value *mantOverflow =
       builder_->CreateICmpEQ(newMant, builder_->CreateShl(i64(1), i64(mantBits)));
   newMant = builder_->CreateAnd(newMant, mantFieldMask);
   newExp = builder_->CreateSelect(mantOverflow, builder_->CreateAdd(newExp, i64(1)), newExp);
 
-  // Exponent overflow -> infinity.
   llvm::Value *expOverflow = builder_->CreateICmpUGE(newExp, expFieldMax);
-  // Exponent underflow -> zero.
   llvm::Value *expUnderflow = builder_->CreateICmpSLT(newExp, i64(0));
   newExp = builder_->CreateSelect(expOverflow, expFieldMax, newExp);
   newExp = builder_->CreateSelect(expUnderflow, i64(0), newExp);
   newMant = builder_->CreateSelect(expOverflow, i64(0), newMant);
   newMant = builder_->CreateSelect(expUnderflow, i64(0), newMant);
 
-  // Zero input -> zero output.
   newExp = builder_->CreateSelect(isZero, i64(0), newExp);
   newMant = builder_->CreateSelect(isZero, i64(0), newMant);
 
@@ -376,7 +364,6 @@ llvm::Value *IrGenerator::packFloatToLayout(llvm::Value *value, types::TypePtr t
     newExp = builder_->CreateSelect(isSpecial, expFieldMax, newExp);
   }
 
-  // Pack: mantissa | (exponent << mantBits) | (sign << (mantBits + expBits))
   llvm::Value *packed = newMant;
   packed = builder_->CreateOr(packed, builder_->CreateShl(newExp, i64(mantBits)));
   if (signedVal) {
@@ -385,7 +372,6 @@ llvm::Value *IrGenerator::packFloatToLayout(llvm::Value *value, types::TypePtr t
   return packed;
 }
 
-// Unpack packed layout bits (low totalBits bits of an integer) back to an f64 cell.
 llvm::Value *IrGenerator::unpackFloatFromLayout(llvm::Value *bits, types::TypePtr type) const {
   const std::size_t expBits = type->floatExpBits;
   const std::size_t mantBits = type->floatMantBits;
@@ -407,12 +393,8 @@ llvm::Value *IrGenerator::unpackFloatFromLayout(llvm::Value *bits, types::TypePt
   llvm::Value *isZero = builder_->CreateICmpEQ(exp, i64(0));
   llvm::Value *isSpecial = builder_->CreateICmpEQ(exp, expFieldMax);
 
-  // unbiased = exp - targetBias; double exponent = unbiased + 1023
   llvm::Value *dExp = builder_->CreateAdd(builder_->CreateSub(exp, bias), i64(1023));
 
-  // Mantissa into the double's 52-bit fraction field. The hidden (leading 1)
-  // bit is implicit for normal exponents and is added by the hardware, so we
-  // store only the fraction here.
   llvm::Value *dMant;
   if (mantBits <= 52) {
     dMant = builder_->CreateShl(mant, i64(52 - mantBits));
@@ -420,9 +402,7 @@ llvm::Value *IrGenerator::unpackFloatFromLayout(llvm::Value *bits, types::TypePt
     dMant = builder_->CreateLShr(mant, i64(mantBits - 52));
   }
 
-  // Special values -> exponent all ones.
   dExp = builder_->CreateSelect(isSpecial, i64(0x7FF), dExp);
-  // Zero -> exponent and mantissa zero.
   dExp = builder_->CreateSelect(isZero, i64(0), dExp);
   dMant = builder_->CreateSelect(isZero, i64(0), dMant);
 
@@ -432,8 +412,6 @@ llvm::Value *IrGenerator::unpackFloatFromLayout(llvm::Value *bits, types::TypePt
   return builder_->CreateBitCast(dbits, llvm::Type::getDoubleTy(*context_));
 }
 
-// Round an f64 cell value to the target float bit-layout, simulating hardware
-// rounding at the declared width. Returns the rounded f64 cell.
 llvm::Value *IrGenerator::roundFloatToLayout(llvm::Value *value, types::TypePtr type) const {
   if (type == nullptr || type->kind != TypeKind::Float) return value;
   return unpackFloatFromLayout(packFloatToLayout(value, type), type);
@@ -460,16 +438,12 @@ IrGenerator::EmitValue IrGenerator::loadSlot(llvm::Value *address, types::TypePt
     bits = signExtend ? builder_->CreateSExt(loaded, i64Type_)
                       : builder_->CreateZExt(loaded, i64Type_);
   }
-  // Floats: decode packed bit-layout to f64 cell (number=true).
   if (resolved != nullptr && resolved->kind == TypeKind::Float) {
     return EmitValue{unpackFloatFromLayout(loaded, resolved), true};
   }
-  // Numbers (f64 type alias): return f64 cell (number=true).
   if (resolved != nullptr && resolved->kind == TypeKind::Number)
     return EmitValue{builder_->CreateBitCast(bits, doubleType_), true};
-  // Integers and bytes: return native i64 extended value (number=false).
   if (isNumber(resolved)) return EmitValue{bits, false};
-  // Everything else: raw value.
   return EmitValue{bits, false};
 }
 
@@ -499,12 +473,9 @@ void IrGenerator::storeSlot(llvm::Value *address, EmitValue value, types::TypePt
     if (resolved != nullptr && resolved->kind == TypeKind::Number) {
       bits = builder_->CreateBitCast(value.value, i64Type_);
     } else if (resolved != nullptr && resolved->kind == TypeKind::Float) {
-      // Pack the f64 cell into the target float bit-layout.
       bits = packFloatToLayout(value.value, resolved);
       if (layout.size < 8) bits = builder_->CreateTrunc(bits, storageType(resolved));
     } else {
-      // Integer or Byte: value is already an i64 extended value (number=false).
-      // Truncate to native storage width and store.
       bits = builder_->CreateTrunc(value.value, storageType(resolved));
     }
   } else {
@@ -526,29 +497,80 @@ llvm::BasicBlock *IrGenerator::createBlock(const llvm::Twine &name) {
 
 void IrGenerator::beginScope() { scopes_.emplace_back(); }
 
+bool IrGenerator::ownershipEnabled() const { return currentMode_ == mode::Mode::Safe; }
+
+bool IrGenerator::isAllocationExpression(const reader::ExprPtr &expression) const {
+  if (expression == nullptr) return false;
+  const auto *call = std::get_if<reader::CallExpr>(&expression->node);
+  if (call == nullptr || call->callee == nullptr) return false;
+  const auto *callee = std::get_if<reader::IdentifierExpr>(&call->callee->node);
+  if (callee == nullptr) return false;
+  return callee->name == "alloc" || callee->name == "malloc";
+}
+
+bool IrGenerator::claimOwnership(const reader::ExprPtr &expression) {
+  if (!ownershipEnabled() || expression == nullptr) return false;
+  if (isAllocationExpression(expression)) return true;
+  const auto *identifier = std::get_if<reader::IdentifierExpr>(&expression->node);
+  if (identifier == nullptr) return false;
+  for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+    const auto owned = scope->ownership.find(identifier->name);
+    if (owned == scope->ownership.end()) continue;
+    if (!owned->second || scope->movedFrom.count(identifier->name) != 0) return false;
+    owned->second = false;
+    scope->movedFrom.insert(identifier->name);
+    return true;
+  }
+  return false;
+}
+
+void IrGenerator::transferOwnership(const reader::ExprPtr &target,
+                                    const reader::ExprPtr &source) {
+  if (!ownershipEnabled() || target == nullptr) return;
+  const auto *identifier = std::get_if<reader::IdentifierExpr>(&target->node);
+  if (identifier == nullptr) return;
+  for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+    const auto owned = scope->ownership.find(identifier->name);
+    if (owned == scope->ownership.end()) continue;
+    const bool claimed = claimOwnership(source);
+    owned->second = claimed;
+    if (claimed)
+      scope->movedFrom.erase(identifier->name);
+    else
+      scope->movedFrom.insert(identifier->name);
+    return;
+  }
+}
+
+void IrGenerator::markBindingMovedFrom(const reader::ExprPtr &expression) {
+  if (!ownershipEnabled() || expression == nullptr) return;
+  const auto *identifier = std::get_if<reader::IdentifierExpr>(&expression->node);
+  if (identifier == nullptr) return;
+  for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+    const auto owned = scope->ownership.find(identifier->name);
+    if (owned == scope->ownership.end()) continue;
+    if (owned->second) {
+      owned->second = false;
+      scope->movedFrom.insert(identifier->name);
+    }
+    return;
+  }
+}
+
 void IrGenerator::endScope() {
-  // Destroy owned objects in reverse order of declaration
-  // (the scope being exited is the top-most scope)
-  for (auto it = scopes_.rbegin(); it != scopes_.rend() && std::next(it) != scopes_.rend(); ++it) {
-    auto &nextScope = *std::next(it);
-    for (const auto &[name, owned] : nextScope.ownership) {
-      if (owned) {
-        // Look up the slot for this binding in the scope where it was declared
-        Slot *slot = nullptr;
-        for (auto s = scopes_.rbegin(); s != scopes_.rend(); ++s) {
-          auto found = s->slots.find(name);
-          if (found != s->slots.end()) {
-            slot = &found->second;
-            break;
-          }
-        }
-        if (slot != nullptr && slot->address != nullptr) {
-          // Call free() on the owned pointer
-          builder_->CreateCall(freeFunction(), {slot->address});
-          // Mark slot as cleaned up
-          slot->address = nullptr;
-        }
-      }
+  Scope &scope = scopes_.back();
+  if (ownershipEnabled() && !terminated()) {
+    for (auto entry = scope.order.rbegin(); entry != scope.order.rend(); ++entry) {
+      const std::string &name = *entry;
+      const auto owned = scope.ownership.find(name);
+      if (owned == scope.ownership.end() || !owned->second) continue;
+      if (scope.movedFrom.count(name) != 0) continue;
+      const auto slot = scope.slots.find(name);
+      if (slot == scope.slots.end() || slot->second.address == nullptr) continue;
+      llvm::Value *pointer = builder_->CreateLoad(i64Type_, slot->second.address);
+      builder_->CreateCall(freeFunction(), {pointer});
+      owned->second = false;
+      slot->second.address = nullptr;
     }
   }
   scopes_.pop_back();
@@ -1235,7 +1257,19 @@ void IrGenerator::generateDeclaration(const reader::VariableDeclaration &declara
         (generatingEntry_ && scopes_.size() == 1)
             ? static_cast<llvm::Value *>(globalFor(declarator.name, declaredType))
             : static_cast<llvm::Value *>(slotAlloca(allocateSlot(), declaredType));
+    const bool firstDeclaration =
+        scopes_.back().slots.find(declarator.name) == scopes_.back().slots.end();
     scopes_.back().slots.insert_or_assign(declarator.name, Slot{address});
+
+    if (ownershipEnabled()) {
+      const bool owns = claimOwnership(declarator.initializer);
+      scopes_.back().ownership.insert_or_assign(declarator.name, owns);
+      if (owns)
+        scopes_.back().movedFrom.erase(declarator.name);
+      else
+        scopes_.back().movedFrom.insert(declarator.name);
+      if (firstDeclaration) scopes_.back().order.push_back(declarator.name);
+    }
 
     if (declarator.initializer != nullptr) {
       if (emitLiteralInto(declarator.initializer, address, declaredType)) continue;
@@ -1268,6 +1302,7 @@ void IrGenerator::generateStatement(const reader::Statement &statement) {
         } else if constexpr (std::is_same_v<T, reader::ExpressionStatement>) {
           if (node.expression != nullptr) (void)generateExpression(node.expression);
         } else if constexpr (std::is_same_v<T, reader::DirectiveStatement>) {
+          currentMode_ = node.mode;
         } else if constexpr (std::is_same_v<T, reader::FunctionDeclaration>) {
         } else if constexpr (std::is_same_v<T, reader::ReturnStatement>) {
           EmitValue value = rawValue(i64(0));
@@ -1278,6 +1313,7 @@ void IrGenerator::generateStatement(const reader::Statement &statement) {
             }
             value = generateExpression(node.argument);
             value = coerce(returnType_, typeOf(node.argument), value);
+            markBindingMovedFrom(node.argument);
           } else {
             value = coerce(returnType_, types_->nullType(), value);
           }
@@ -1364,7 +1400,6 @@ void IrGenerator::generateStatement(const reader::Statement &statement) {
                                    asRaw(generateExpression(node.cases[clause].value)));
             } else {
               EmitValue caseValue = generateExpression(node.cases[clause].value);
-              // Compare discriminants and case values using appropriate type.
               const TypePtr discType = resolve(discriminantType);
               const TypePtr caseTypeResolved = resolve(caseType);
               const bool discIsFloat = discType != nullptr && (discType->kind == TypeKind::Float ||
@@ -1373,14 +1408,12 @@ void IrGenerator::generateStatement(const reader::Statement &statement) {
                   caseTypeResolved != nullptr && (caseTypeResolved->kind == TypeKind::Float ||
                                                   caseTypeResolved->kind == TypeKind::Number);
               if (discIsFloat || caseIsFloat) {
-                // Convert both to f64 for comparison.
                 auto toF64 = [&](EmitValue v) -> llvm::Value * {
                   if (v.number) return v.value;
                   return builder_->CreateSIToFP(asRaw(v), doubleType_);
                 };
                 match = builder_->CreateFCmpOEQ(toF64(discriminant), toF64(caseValue));
               } else {
-                // Integer comparison.
                 match = builder_->CreateICmpEQ(asRaw(discriminant), asRaw(caseValue));
               }
             }
@@ -1502,7 +1535,6 @@ IrGenerator::EmitValue IrGenerator::generateExpression(const reader::ExprPtr &ex
         } else if constexpr (std::is_same_v<T, reader::AddressOfExpr>) {
           if (const auto *member = std::get_if<reader::MemberExpr>(&node.operand->node))
             return rawValue(generateMemberAddress(*member, node.operand->range));
-          // For &*deref_expr, return the pointer value directly
           if (const auto *deref = std::get_if<reader::DereferenceExpr>(&node.operand->node)) {
             EmitValue ptrValue = generateExpression(deref->operand);
             return rawValue(asRaw(ptrValue));
@@ -1585,7 +1617,6 @@ IrGenerator::EmitValue IrGenerator::generateExpression(const reader::ExprPtr &ex
           }
           return rawValue(base);
         } else if constexpr (std::is_same_v<T, reader::ArrayExpr>) {
-          // Determine array size: max of element count and highest designated index + 1
           std::size_t arraySize = node.elements.size();
           for (const auto &desig : node.designated)
             if (desig.index + 1 > arraySize) arraySize = desig.index + 1;
@@ -1653,7 +1684,6 @@ IrGenerator::EmitValue IrGenerator::generateUnary(const reader::UnaryExpr &unary
   if (unary.op == "~") {
     EmitValue operand = generateExpression(unary.operand);
     const TypePtr operandType = resolve(typeOf(unary.operand));
-    // Number kind values are f64 cells; bitcast to i64 for bitwise ops.
     llvm::Value *operandBits =
         operand.number ? builder_->CreateBitCast(operand.value, i64Type_) : operand.value;
     llvm::IntegerType *operandIntType = nativeIntType(operandType);
@@ -1698,7 +1728,6 @@ IrGenerator::EmitValue IrGenerator::generateUnary(const reader::UnaryExpr &unary
       llvm::Value *payloadText =
           builder_->CreatePtrToInt(internString(typeofName(unionPayload(operandType))), i64Type_);
 
-      // Start with payload as default
       llvm::Value *result = payloadText;
       result = builder_->CreateSelect(builder_->CreateICmpEQ(tag, i64(unionTagBoolean)), boolText,
                                       result);
@@ -1937,7 +1966,6 @@ IrGenerator::EmitValue IrGenerator::generateRelational(const reader::BinaryExpr 
       else
         comparison = builder_->CreateFCmpOGE(lhs, rhs);
     } else {
-      // Integer comparison at native width (signed/unsigned).
       const bool signedNum =
           ltype != nullptr &&
           (ltype->kind == TypeKind::Byte || (ltype->kind == TypeKind::Integer && ltype->isSigned));
@@ -2031,7 +2059,6 @@ IrGenerator::EmitValue IrGenerator::generateEquality(const reader::BinaryExpr &b
     if (isFloat) {
       equal = builder_->CreateFCmpOEQ(toF64(left, leftType), toF64(right, rightType));
     } else {
-      // Integer equality at native width.
       equal = builder_->CreateICmpEQ(asRaw(left), asRaw(right));
     }
   } else if (isText(leftType) && isText(rightType)) {
@@ -2153,7 +2180,6 @@ IrGenerator::EmitValue IrGenerator::generateAssignment(const reader::AssignmentE
     return result;
   }
 
-  // String compound assignment: s += t concatenates
   if (assignment.op != "=" && resolvedTarget != nullptr && isText(resolvedTarget)) {
     EmitValue current = loadSlot(address, targetType);
     llvm::Value *result =
@@ -2272,6 +2298,7 @@ IrGenerator::EmitValue IrGenerator::generateAssignment(const reader::AssignmentE
   if (byteTarget) storeByteElement(address, value);
   else
     storeSlot(address, value, targetType);
+  if (assignment.op == "=" && !byteTarget) transferOwnership(assignment.left, assignment.right);
   return value;
 }
 
@@ -2291,16 +2318,12 @@ llvm::Value *IrGenerator::generateMemberAddress(const reader::MemberExpr &member
     }
   }
 
-  // Dereference pointer if needed - for member access, we keep the pointer
-  // value as the base and add the field offset directly
   if (objectType != nullptr && objectType->kind == TypeKind::Pointer) {
     objectType = resolve(objectType->pointed);
   }
 
   if (member.computedFlag) {
-    // Check if this is a range expression (slicing)
     if (const auto *rangeExpr = std::get_if<reader::RangeExpr>(&member.computed->node)) {
-      // String or bytes slicing: obj[start:end]
       if (objectType == nullptr ||
           (objectType->kind != TypeKind::String && objectType->kind != TypeKind::Bytes))
         throw errors::ErrorException{
@@ -2318,7 +2341,6 @@ llvm::Value *IrGenerator::generateMemberAddress(const reader::MemberExpr &member
       llvm::BasicBlock *okBlock = createBlock("slice.ok");
       llvm::BasicBlock *endBlock = createBlock("slice.end");
 
-      // Check start < length and end <= length and start <= end
       llvm::Value *startOk = builder_->CreateICmpULT(startIdx, length);
       llvm::Value *endOk = builder_->CreateICmpULE(endIdx, length);
       llvm::Value *startLeEnd = builder_->CreateICmpSLE(startIdx, endIdx);
@@ -2333,7 +2355,6 @@ llvm::Value *IrGenerator::generateMemberAddress(const reader::MemberExpr &member
       llvm::Value *sliceLen = builder_->CreateSub(endIdx, startIdx);
       llvm::Value *sourceBytes = builder_->CreateAdd(base, builder_->CreateAdd(i64(8), startIdx));
 
-      // String/bytes values store their bytes inline after the length word.
       llvm::Value *resultDesc =
           builder_->CreateCall(allocFunction(), {builder_->CreateAdd(i64(8), sliceLen)});
       builder_->CreateStore(sliceLen, bytePointer(resultDesc, 0));
@@ -2350,7 +2371,6 @@ llvm::Value *IrGenerator::generateMemberAddress(const reader::MemberExpr &member
       return ptrPhi;
     }
 
-    // Pointer arithmetic: ptr + index * sizeof(element)
     if (objectType != nullptr && objectType->kind == TypeKind::Pointer) {
       EmitValue indexValue = generateExpression(member.computed);
       llvm::Value *index = toInt64(indexValue);
@@ -2359,7 +2379,6 @@ llvm::Value *IrGenerator::generateMemberAddress(const reader::MemberExpr &member
       return builder_->CreateAdd(base, offset);
     }
 
-    // Indexing: obj[index]
     if (objectType == nullptr ||
         (objectType->kind != TypeKind::Array && objectType->kind != TypeKind::Bytes &&
          objectType->kind != TypeKind::String))
@@ -2415,7 +2434,6 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
                                                  const reader::CallExpr &call) {
   if (const auto *identifier = std::get_if<reader::IdentifierExpr>(&call.callee->node)) {
     const std::string &name = identifier->name;
-    // Math builtins handled directly for inline comparison/select operations
     if (name == "min" || name == "max" || name == "abs" || name == "floor" || name == "ceil" ||
         name == "round") {
       if (call.arguments.size() != 1 && call.arguments.size() != 2) {
@@ -2512,7 +2530,6 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
       builder_->CreateCondBr(condVal, assertOk, assertFail);
       builder_->SetInsertPoint(assertFail);
       if (call.arguments.size() == 2) {
-        // Print message
         (void)generateExpression(call.arguments[1]);
       }
       builder_->CreateCall(boundsFunction());
@@ -2568,8 +2585,6 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
     if (index < fixedParameters) {
       argument = coerce(target->parameters[index], argumentType, argument);
     }
-    // For variadic args stored in shadow array, convert double to i64 using FPToSI
-    // (not bitcast) so the callee can correctly interpret via SIToFP/UIToFP.
     llvm::Value *rawArg;
     if (index >= fixedParameters && argument.number) {
       rawArg = builder_->CreateIntrinsic(llvm::Intrinsic::fptosi_sat, {i64Type_, doubleType_},
@@ -2581,7 +2596,6 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
     arguments.push_back(rawArg);
   }
   if (isVariadic) {
-    // Count i64 slots: bytes = 2 slots (ptr + len), everything else = 1 slot
     std::size_t slotCount = 0;
     for (std::size_t index = fixedParameters; index < call.arguments.size(); ++index) {
       TypePtr argType = typeOf(call.arguments[index]);
@@ -2589,18 +2603,15 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
       else
         slotCount += 1;
     }
-    // Allocate shadow array with slotCount entries
     llvm::Value *shadowArray = builder_->CreateAlloca(i64Type_, i64(slotCount));
     std::size_t slotIndex = 0;
     for (std::size_t i = fixedParameters; i < call.arguments.size(); ++i) {
       TypePtr argType = typeOf(call.arguments[i]);
       llvm::Value *rawArg = rawArgs[i];
       if (argType && isBytes(argType)) {
-        // Store pointer (slot) and length (slot + 1)
         llvm::Value *elemPtr = builder_->CreateGEP(i64Type_, shadowArray, {i64(slotIndex)});
         builder_->CreateStore(rawArg, elemPtr);
         slotIndex++;
-        // Length is at pointer + 8 in the bytes descriptor
         llvm::Value *lenPtr =
             builder_->CreateGEP(i8Type_, builder_->CreateIntToPtr(rawArg, ptrType_), i64(8));
         llvm::Value *lenVal = builder_->CreateLoad(i64Type_, lenPtr);
@@ -2613,24 +2624,21 @@ IrGenerator::EmitValue IrGenerator::generateCall(const reader::ExprPtr &expressi
         slotIndex++;
       }
     }
-    // Insert hidden params right after fixed JSmm params
     arguments.insert(arguments.begin() + fixedParameters,
-                     i64(slotCount)); // hidden va_count (slot count)
+                     i64(slotCount));
     arguments.insert(arguments.begin() + fixedParameters + 1,
-                     builder_->CreateBitCast(shadowArray, ptrType_)); // hidden va_array pointer
+                     builder_->CreateBitCast(shadowArray, ptrType_));
   }
   if (returnsAggregate) {
     const std::size_t resultIndex = fixedParameters + (isVariadic ? 2 : 0);
     arguments.insert(arguments.begin() + static_cast<std::ptrdiff_t>(resultIndex), resultSlot);
   }
-  // Build call parameter types: fixed JSmm params are i64, va_count is i64,
-  // va_array pointer is ptr. Variadic args go into ... (not fixed params).
   std::vector<llvm::Type *> callParamTypes;
   callParamTypes.reserve(fixedParameters + (isVariadic ? 2 : 0) + (returnsAggregate ? 1 : 0));
   for (std::size_t index = 0; index < fixedParameters; ++index) callParamTypes.push_back(i64Type_);
   if (isVariadic) {
-    callParamTypes.push_back(i64Type_); // va_count
-    callParamTypes.push_back(ptrType_); // va_array pointer
+    callParamTypes.push_back(i64Type_);
+    callParamTypes.push_back(ptrType_);
   }
   if (returnsAggregate) callParamTypes.push_back(i64Type_);
   llvm::FunctionType *functionType = llvm::FunctionType::get(i64Type_, callParamTypes, isVariadic);
@@ -2667,6 +2675,7 @@ LoweredModule IrGenerator::generate(const reader::Program &program,
   labels_.clear();
   pendingLoopLabel_.clear();
   slotCount_ = 0;
+  currentMode_ = mode::kDefaultMode;
 
   for (const auto &statement : program.statements) {
     if (const auto *declaration = std::get_if<reader::FunctionDeclaration>(&statement->node)) {
@@ -2682,8 +2691,8 @@ LoweredModule IrGenerator::generate(const reader::Program &program,
         }
       }
       if (isVariadic) {
-        parameters.push_back(i64Type_); // hidden va_count
-        parameters.push_back(ptrType_); // hidden va_array pointer
+        parameters.push_back(i64Type_);
+        parameters.push_back(ptrType_);
       }
       const auto declaredFunction = annotations_->functionTypes.find(declaration->name);
       if (declaredFunction != annotations_->functionTypes.end() &&
@@ -2713,7 +2722,8 @@ LoweredModule IrGenerator::generate(const reader::Program &program,
 }
 
 void IrGenerator::generateEntry(const reader::Program &program) {
-  llvm::FunctionType *signature = llvm::FunctionType::get(i64Type_, false);
+  std::vector<llvm::Type *> params = {i32Type_, i64Type_};
+  llvm::FunctionType *signature = llvm::FunctionType::get(i64Type_, params, false);
   currentFunction_ =
       llvm::Function::Create(signature, llvm::Function::ExternalLinkage, "jsmm_entry", *module_);
   auto *entry = llvm::BasicBlock::Create(*context_, "entry", currentFunction_);
@@ -2769,7 +2779,6 @@ void IrGenerator::generateFunction(const reader::FunctionDeclaration &declaratio
     storeSlot(returnSlot_, emitZeroValue(returnType_), returnType_);
   }
 
-  // Store JSmm fixed parameters
   for (std::size_t i = 0; i < jsmmFixedCount; ++i) {
     const TypePtr parameterType =
         functionType != nullptr && parameterIndex < functionType->parameters.size()
@@ -2783,12 +2792,8 @@ void IrGenerator::generateFunction(const reader::FunctionDeclaration &declaratio
     ++parameterIndex;
   }
 
-  // Variadic prologue: store hidden fat_ptr and fat_len
-  // fat_ptr points to the variadic arguments storage
-  // fat_len is the count of variadic arguments
   if (functionType != nullptr && functionType->isVariadic) {
     auto argument = function->arg_begin();
-    // Skip fixed JSmm params to reach fat_ptr and fat_len
     for (std::size_t i = 0; i < jsmmFixedCount; ++i) ++argument;
     fatPtrValue_ = &*argument;
     ++argument;
@@ -2849,7 +2854,6 @@ void IrGenerator::emitAllocation(const reader::ExprPtr &size) {
     bytes = toInt64(generateExpression(size));
   }
   llvm::Value *result = builder_->CreateCall(allocFunction(), {bytes});
-  // Check for allocation failure (null return)
   llvm::Value *isNull = builder_->CreateICmpEQ(result, i64(0));
   llvm::BasicBlock *allocOk = createBlock("alloc.ok");
   llvm::BasicBlock *allocFail = createBlock("alloc.fail");
@@ -2869,6 +2873,7 @@ void IrGenerator::emitVoidResult() { lastValue_ = rawValue(i64(0)); }
 void IrGenerator::emitFree(const reader::ExprPtr &ptr) {
   EmitValue pointer = generateExpression(ptr);
   builder_->CreateCall(freeFunction(), {asRaw(pointer)});
+  markBindingMovedFrom(ptr);
   lastValue_ = rawValue(i64(0));
 }
 
@@ -3051,4 +3056,4 @@ void IrGenerator::emitFormatUnion(IrGenerator::EmitValue value, types::TypePtr t
   builder_->SetInsertPoint(endBlock);
 }
 
-} // namespace jsmm::emit
+}

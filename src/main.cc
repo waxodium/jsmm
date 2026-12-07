@@ -3,6 +3,7 @@
 #include "emit/writebin.hh"
 #include "emit/irgen.hh"
 #include "errors/errors.hh"
+#include "io/platform.hh"
 #include "reader/lexer.hh"
 #include "reader/parser.hh"
 #include "types/checker.hh"
@@ -29,7 +30,7 @@ std::string readFile(const std::string &path) {
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
-} // namespace
+}
 
 int main(int argc, char *argv[]) {
   if (argc < 2) {
@@ -98,7 +99,15 @@ int main(int argc, char *argv[]) {
     jsmm::emit::LoweredModule lowered =
         generator.generate(program, annotations, checker.context());
 
-    jsmm::emit::emitExecutable(std::move(lowered.module), outputPath);
+    std::string irText;
+    {
+      llvm::raw_string_ostream output(irText);
+      lowered.module->print(output, nullptr);
+      output.flush();
+    }
+    
+    jsmm::io::writeFile(outputPath, llvm::StringRef(irText));
+    
   } catch (const jsmm::errors::ErrorException &error) {
     const auto &status = error.status();
     std::cerr << jsmm::errors::formatError(status) << '\n';

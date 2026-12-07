@@ -235,4 +235,4 @@ inline std::string formatError(const ErrorStatus &status) {
   return out;
 }
 
-} // namespace jsmm::errors
+}
