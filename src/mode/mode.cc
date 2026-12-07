@@ -16,7 +16,7 @@ constexpr DirectiveSpelling spellings[] = {
     {"'use safe'", Mode::Safe},
 };
 
-} // namespace
+}
 
 const ModeSpec &policyFor(Mode mode) {
   switch (mode) {
@@ -74,4 +74,4 @@ bool looksLikeDirective(std::string_view raw) {
   return true;
 }
 
-} // namespace jsmm::mode
+}

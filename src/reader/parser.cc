@@ -11,19 +11,16 @@ namespace jsmm::reader {
 namespace {
 
 std::size_t skipTypeArguments(const std::vector<Token> &tokens, std::size_t cursor) {
-  // Try int<width, signed|unsigned>
   if (cursor + 4 < tokens.size() && tokens[cursor].lexeme == "<" &&
       tokens[cursor + 1].kind == TokenKind::NumberLiteral && tokens[cursor + 2].lexeme == "," &&
       (tokens[cursor + 3].lexeme == "signed" || tokens[cursor + 3].lexeme == "unsigned") &&
       tokens[cursor + 4].lexeme == ">") {
     return cursor + 5;
   }
-  // Try float<>, or float<totalBits, expBits, mantBits, signed>
   if (cursor + 1 < tokens.size() && tokens[cursor].lexeme == "<") {
-    if (tokens[cursor + 1].lexeme == ">") return cursor + 2; // float<>
+    if (tokens[cursor + 1].lexeme == ">") return cursor + 2;
     if (tokens[cursor + 1].kind == TokenKind::NumberLiteral) {
       std::size_t c = cursor + 2;
-      // float<totalBits, expBits, mantBits, signed>
       if (c < tokens.size() && tokens[c].kind == TokenKind::NumberLiteral) {
         ++c;
         if (c < tokens.size() && tokens[c].lexeme == ",") {
@@ -36,7 +33,7 @@ std::size_t skipTypeArguments(const std::vector<Token> &tokens, std::size_t curs
                   (tokens[c].lexeme == "true" || tokens[c].lexeme == "false")) {
                 ++c;
                 if (c < tokens.size() && tokens[c].lexeme == ">")
-                  return c + 1; // advanced float layout
+                  return c + 1;
               }
             }
           }
@@ -62,7 +59,7 @@ bool decodeBitsLiteral(const std::string &spelling, std::string &out) {
   return true;
 }
 
-} // namespace
+}
 
 const std::unordered_map<std::string, Parser::InfixParselet> &Parser::infixParselets() {
   using P = Parser;
@@ -234,7 +231,6 @@ Statement Parser::parseDeclaration() {
   std::shared_ptr<TypeExpr> annotation = std::make_shared<TypeExpr>();
 
   if (!isQualifier) {
-    // Direct type declaration: number x = 42;
     annotation->names.push_back(kind);
     annotation->pointerDepth.push_back(parsePointerStars());
     if (kind == "float") parseFloatTypeArguments(annotation);
@@ -316,7 +312,7 @@ Statement Parser::parseDeclaration() {
 }
 
 Statement Parser::parseTypeDeclaration() {
-  consume(); // consume 'type'
+  consume();
   if (current().kind != TokenKind::Identifier && current().kind != TokenKind::Keyword)
     fail("expected type alias name", errors::ErrorCode::PARSE_EXPECTED_BINDING_NAME);
   const std::string name = consume().lexeme;
@@ -377,7 +373,7 @@ void Parser::parseArraySize(const std::shared_ptr<TypeExpr> &annotation) {
   if (!eat("[")) return;
   if (eat("]")) {
     annotation->isArray = true;
-    annotation->arraySize = 0; // unsized/slice array
+    annotation->arraySize = 0;
     return;
   }
   if (current().kind != TokenKind::NumberLiteral)
@@ -456,7 +452,6 @@ std::shared_ptr<TypeExpr> Parser::parseTypeAnnotation() {
     annotation->pointerDepth.push_back(parsePointerStars());
   } while (eat("|"));
 
-  // Check if the type is float<width, format>
   if (!annotation->names.empty() && annotation->names.back() == "float")
     parseFloatTypeArguments(annotation);
   else
@@ -496,17 +491,13 @@ void Parser::parseFloatTypeArguments(const std::shared_ptr<TypeExpr> &annotation
   if (annotation->names.size() != 1 || annotation->pointerDepth[0] != 0) return;
   if (!eat("<")) return;
   annotation->isFloatType = true;
-  // float<> with no size means default 64-bit IEEE 754
   if (eat(">")) return;
   if (current().kind != TokenKind::NumberLiteral)
     fail("expected float total bits in float type", errors::ErrorCode::PARSE_EXPECTED_EXPRESSION);
   annotation->floatTotalBits = std::stoull(consume().lexeme);
-  // float<bits> without expBits/mantBits/signed is not supported;
-  // use the advanced form float<totalBits, expBits, mantBits, signed>
   if (eat(">"))
     fail("float<bits> is not supported; use float<totalBits, expBits, mantBits, signed>",
          errors::ErrorCode::PARSE_EXPECTED_EXPRESSION);
-  // float<totalBits, expBits, mantBits, signed> advanced form
   if (!eat(","))
     fail("expected ',' after float total bits", errors::ErrorCode::PARSE_EXPECTED_EXPRESSION);
   if (current().kind != TokenKind::NumberLiteral)
@@ -576,18 +567,14 @@ Statement Parser::parseFunctionDeclaration() {
         fail("expected parameter name", errors::ErrorCode::PARSE_EXPECTED_PARAMETER_NAME);
       const Token parameter = consume();
       if (parameter.lexeme == "...") {
-        // Check if this is "...T" fat pointer syntax (e.g., int ...nums)
         if (index_ < tokens_.size() && tokens_[index_].kind == TokenKind::Identifier &&
             parameterAnnotation != nullptr) {
-          // "...T" syntax: use the type from parameterAnnotation and identifier as name
-          // Mark as variadic so checker allows variable arguments
           function.parameters.push_back({tokens_[index_].lexeme,
                                          SourceRange{parameter.start, parameter.end},
                                          std::move(parameterAnnotation), true});
-          consume(); // consume the identifier token
-          break;     // exit the do-while loop
+          consume();
+          break;
         }
-        // Bare "..." variadic parameter - must be last
         function.parameters.push_back(
             {"...", SourceRange{parameter.start, parameter.end}, nullptr, true});
         if (eat(","))
@@ -1002,7 +989,6 @@ ExprPtr Parser::parseComputedMemberPostfix(ExprPtr expression) {
   auto startExpr = parseExpression();
 
   if (eat(":")) {
-    // Range expression: obj[start:end]
     auto endExpr = parseExpression();
     if (!eat("]"))
       fail("expected ']' after computed property range",
@@ -1066,7 +1052,6 @@ ExprPtr Parser::parsePrimary() {
   if (token.lexeme == "float")
     return std::make_shared<Expression>(IdentifierExpr{token.lexeme}, sourceRange);
   if (token.kind == TokenKind::Identifier || token.kind == TokenKind::Keyword) {
-    // Reserved keywords that are not supported in expression position produce a clear error
     if (token.kind == TokenKind::Keyword) {
       fail("keyword '" + token.lexeme + "' is not supported in expression position",
            errors::ErrorCode::PARSE_EXPECTED_EXPRESSION);
@@ -1275,4 +1260,4 @@ Statement Parser::parseLabeledStatement() {
                    SourceRange{start, tokens_.at(index_ - 1).end});
 }
 
-} // namespace jsmm::reader
+}

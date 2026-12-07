@@ -7,13 +7,7 @@ namespace {
 constexpr const char *startText = R"ASM(.section .text
 .globl _start
 _start:
-  xor rbp, rbp
-  and rsp, -16
-  call jsmm_entry
-  xor edi, edi
-  mov eax, 60
-  syscall
-)ASM";
+  ; Read argc from [rsp] and argv[0] from [rsp+8] as placed by Linux kernel\n  mov rax, QWORD PTR [rsp]      ; rax = argc\n  mov rdi, QWORD PTR [rsp + 8]  ; rdi = argv[0] pointer\n  ; jsmm_entry expects: rdi = argc, rsi = argv array\n  ; So we need argc in rdi and argv in rsi\n  ; But we loaded argv into rdi, so swap: move argc to rdi\n  ; Actually, let's just load both and set up properly:\n  ; Linux puts: [rsp] = argc, [rsp+8] = argv (array of char\*), [rsp+16] = envp\n  ; We'll pass argc in rdi, argv in rsi to jsmm_entry\n  mov rdi, QWORD PTR [rsp]      ; rdi = argc\n  mov rsi, QWORD PTR [rsp + 8]  ; rsi = argv\n  xor rbp, rbp\n  and rsp, -16\n  call jsmm_entry\n  xor edi, edi\n  mov eax, 60\n  syscall\n)ASM";
 
 constexpr const char *allocText = R"ASM(.section .text
 .globl jsmm_alloc
@@ -820,7 +814,7 @@ jsmm_int_write_emit:
   ret
 )ASM";
 
-} // namespace
+}
 
 void registerPlatformHelpers(HelperRegistry &registry) {
   registry.declare(std::string(startSymbol), startText);
@@ -845,4 +839,4 @@ void registerPlatformHelpers(HelperRegistry &registry) {
   registry.declare("integer_writer", integerWriterText);
 }
 
-} // namespace jsmm::emit
+}

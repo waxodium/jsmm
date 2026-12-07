@@ -34,4 +34,4 @@ private:
   std::vector<std::string> used_;
 };
 
-} // namespace jsmm::emit
+}

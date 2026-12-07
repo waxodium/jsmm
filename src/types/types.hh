@@ -102,4 +102,4 @@ private:
   TypePtr never_;
 };
 
-} // namespace jsmm::types
+}

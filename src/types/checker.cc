@@ -51,7 +51,7 @@ TypePtr integerLiteralType(TypeContext &context, const std::string &spelling) {
   return context.integerType(64, false);
 }
 
-} // namespace
+}
 
 bool Checker::isNumber(TypePtr type) const {
   type = resolve(std::move(type));
@@ -73,8 +73,6 @@ bool Checker::isText(TypePtr type) const { return isString(type) || isBytes(type
 
 Annotations Checker::check(const reader::Program &program) {
   mode_ = mode::kDefaultMode;
-  // In Safe mode, enable ownership tracking and scope-based destruction
-  // In Unsafe mode, these features are optional
   deferredChecks_.clear();
   inferenceVariables_.clear();
   scopes_.clear();
@@ -442,12 +440,8 @@ void Checker::inferDeclaration(const reader::VariableDeclaration &declaration) {
 
     if (declaration.kind == "const") { scopes_.back().constants.insert(declarator.name); }
 
-    bool isOwned = true;
-    if (mode_ == mode::Mode::Safe) {
-      isOwned = true;
-    } else {
-      isOwned = true;
-    }
+    bool isOwned = (mode_ == mode::Mode::Safe);
+    
 
     TypePtr bindingType = declaredType != nullptr ? declaredType : initializerType;
     if (initializerType != nullptr && initializerType->kind == TypeKind::Array &&
@@ -479,7 +473,7 @@ void Checker::inferDeclaration(const reader::VariableDeclaration &declaration) {
     const auto existing = scopes_.back().bindings.find(declarator.name);
     if (existing != scopes_.back().bindings.end() && existing->second == nullptr) {
       scopes_.back().bindings[declarator.name] = bindingType;
-      bool owned = (mode_ == mode::Mode::Safe) ? isOwned : true;
+      bool owned = isOwned;
       scopes_.back().ownership.insert_or_assign(declarator.name, owned);
     } else if (bindingType != nullptr) {
       if (!unifies(existing == scopes_.back().bindings.end() ? nullptr : existing->second,
@@ -488,11 +482,11 @@ void Checker::inferDeclaration(const reader::VariableDeclaration &declaration) {
                                                          declarator.name, declarator.range}};
       if (existing == scopes_.back().bindings.end()) {
         scopes_.back().bindings.insert_or_assign(declarator.name, bindingType);
-        bool owned = (mode_ == mode::Mode::Safe) ? isOwned : true;
+        bool owned = isOwned;
         scopes_.back().ownership.insert_or_assign(declarator.name, owned);
       } else {
         existing->second = bindingType;
-        bool owned = (mode_ == mode::Mode::Safe) ? isOwned : true;
+        bool owned = isOwned;
         scopes_.back().ownership[declarator.name] = owned;
         if (mode_ == mode::Mode::Safe && existing->second != nullptr &&
             existing->second->kind == TypeKind::Variable) {
@@ -790,15 +784,10 @@ TypePtr Checker::inferAddressOf(const reader::ExprPtr &expr, const reader::Addre
     return operandType;
   if (resolvedOperand != nullptr && resolvedOperand->kind == TypeKind::Pointer)
     requireCapability(capabilities().pointerToPointer, "pointer to pointer", expr->range);
-  // In safe mode, &lvalue creates a borrowed pointer
   if (mode_ == mode::Mode::Safe) {
-    // Mark the operand as a borrow target
-    // Find the binding that holds the operand and mark it as borrowed
     for (int i = static_cast<int>(scopes_.size()) - 1; i >= 0; --i) {
       auto &scope = scopes_[i];
       for (const auto &[name, type] : scope.bindings) {
-        // Check if this binding's type matches or is compatible
-        // If so, mark it as a borrow target
         if (type != nullptr && type->kind == TypeKind::Pointer) {
           scope.isBorrowTarget[name] = true;
         }
@@ -845,11 +834,9 @@ TypePtr Checker::inferCast(const reader::ExprPtr &expr, const reader::CastExpr &
   if (target->kind == TypeKind::Boolean)
     throw errors::ErrorException{
         errors::ErrorStatus{errors::ErrorCode::TYPE_UNSUPPORTED_OPERATOR, "cast", expr->range}};
-  // In safe mode, pointer casts require uncheckedDereference capability
   if (mode_ == mode::Mode::Safe && (targetPointer || sourceAddress)) {
     requireCapability(capabilities().uncheckedDereference, "pointer cast", expr->range);
   } else if (mode_ == mode::Mode::Unsafe) {
-    // In unsafe mode, pointer casts are always allowed
     if (targetPointer || sourceAddress)
       requireCapability(capabilities().uncheckedDereference, "pointer cast", expr->range);
   }
@@ -911,7 +898,6 @@ TypePtr Checker::inferBinary(const reader::ExprPtr &expr, const reader::BinaryEx
       if (mode_ == mode::Mode::Safe) {
         requireCapability(capabilities().pointerArithmetic, "pointer arithmetic", expr->range);
       } else {
-        // In unsafe mode, pointer arithmetic is always allowed
         requireCapability(capabilities().pointerArithmetic, "pointer arithmetic", expr->range);
       }
       return pointerType(resolvedLeft->pointed);
@@ -1019,7 +1005,6 @@ TypePtr Checker::inferAssignment(const reader::ExprPtr &expr,
     throw errors::ErrorException{errors::ErrorStatus{
         errors::ErrorCode::TYPE_INVALID_ASSIGNMENT_TARGET, "length", expr->range}};
 
-  // Check if assigning to a const variable
   if (const auto *identifier = std::get_if<reader::IdentifierExpr>(&assignment.left->node)) {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
       const auto found = scope->constants.find(identifier->name);
@@ -1089,24 +1074,14 @@ TypePtr Checker::inferAssignment(const reader::ExprPtr &expr,
     annotations_.argumentTypes.insert_or_assign(expr.get(), right);
     return right;
   }
-  // Handle assignment semantics based on mode
   if (mode_ == mode::Mode::Safe) {
-    // In safe mode, pointer assignment transfers ownership (move semantics)
-    // or creates a borrow if using & operator
     const TypePtr resolvedTarget = resolve(target);
     const TypePtr resolvedRight = resolve(right);
 
     if (resolvedTarget != nullptr && resolvedTarget->kind == TypeKind::Pointer &&
         resolvedRight != nullptr && resolvedRight->kind == TypeKind::Pointer) {
-      // In safe mode, pointer assignment transfers ownership from source to destination
-      // The source (right side) becomes moved-from
-      // The destination (target/left side) becomes the owner
 
-      // Mark the destination as owned
-      // We'll identify the target binding during code generation
 
-      // Mark the source as moved-from if it was owned
-      // Track this for scope cleanup - the moved-from state will be handled on scope exit
     }
   }
 
@@ -1132,7 +1107,7 @@ bool Checker::isAddressable(const reader::ExprPtr &expr) const {
   return false;
 }
 
-bool Checker::isReadOnlyLength(const reader::ExprPtr & /*target*/) const { return false; }
+bool Checker::isReadOnlyLength(const reader::ExprPtr & ) const { return false; }
 
 TypePtr Checker::memberResultType(const reader::MemberExpr &member,
                                   const reader::Expression &expression, TypePtr objectType) {
@@ -1140,12 +1115,9 @@ TypePtr Checker::memberResultType(const reader::MemberExpr &member,
   const TypePtr pointed = pointerObject ? resolve(objectType->pointed) : nullptr;
   if (pointerObject) objectType = pointed;
   if (member.computedFlag) {
-    // Range expression (slicing): obj[start:end]
     if (std::get_if<reader::RangeExpr>(&member.computed->node)) {
-      // Slicing returns the same type as the object
       return objectType;
     }
-    // Indexing: obj[index]
     TypePtr indexType = inferExpression(member.computed);
     if (!requireNumeric(indexType))
       throw errors::ErrorException{errors::ErrorStatus{errors::ErrorCode::TYPE_UNSUPPORTED_OPERATOR,
@@ -1153,7 +1125,6 @@ TypePtr Checker::memberResultType(const reader::MemberExpr &member,
     if (objectType != nullptr && objectType->kind == TypeKind::Array) return objectType->element;
     if (objectType != nullptr && objectType->kind == TypeKind::Bytes) return byteType();
     if (objectType != nullptr && objectType->kind == TypeKind::String) return stringType();
-    // Pointer indexing: ptr[i] returns the element (pointed) type
     if (pointerObject) return pointed;
     throw errors::ErrorException{
         errors::ErrorStatus{errors::ErrorCode::TYPE_UNSUPPORTED_OPERATOR, "[]", expression.range}};
@@ -1177,13 +1148,11 @@ TypePtr Checker::memberResultType(const reader::MemberExpr &member,
 TypePtr Checker::inferMember(const reader::ExprPtr &expr, const reader::MemberExpr &member) {
   TypePtr objectType = resolve(inferExpression(member.object));
   if (member.computedFlag) {
-    // Range expression (slicing): obj[start:end]
     if (std::get_if<reader::RangeExpr>(&member.computed->node)) {
       if (objectType != nullptr && objectType->kind == TypeKind::Pointer)
         return resolve(objectType->pointed);
       return objectType;
     }
-    // Indexing: obj[index]
     TypePtr indexType = inferExpression(member.computed);
     if (!requireNumeric(indexType))
       throw errors::ErrorException{
@@ -1295,7 +1264,6 @@ bool Checker::unifies(TypePtr left, TypePtr right, std::string_view context) {
   right = resolve(right);
   if (left == right) return true;
   if (left == nullptr || right == nullptr) return true;
-  // Undefined is compatible with anything (uninitialized)
   if (right->kind == TypeKind::Null) return true;
   if (left->kind == TypeKind::Variable || right->kind == TypeKind::Variable) {
     Unifier unifier(typeContext_);
@@ -1313,22 +1281,18 @@ bool Checker::unifies(TypePtr left, TypePtr right, std::string_view context) {
     return true;
   }
   if (left->kind == TypeKind::Union) {
-    // A value can be assigned to a union if it matches at least one member
     for (const auto &member : left->members)
       if (unifies(member, right, context)) return true;
     return false;
   }
   if (right->kind == TypeKind::Union) {
-    // A union value can be assigned to a type only if all members match
     for (const auto &member : right->members)
       if (!unifies(left, member, context)) return false;
     return true;
   }
-  // byte is compatible with number (byte literals are numbers)
   if ((left->kind == TypeKind::Byte && right->kind == TypeKind::Number) ||
       (left->kind == TypeKind::Number && right->kind == TypeKind::Byte))
     return true;
-  // byte* is compatible with any pointer type (like C's void*)
   if (left->kind == TypeKind::Pointer && left->pointed != nullptr &&
       left->pointed->kind == TypeKind::Byte && right->kind == TypeKind::Pointer)
     return true;
@@ -1338,7 +1302,6 @@ bool Checker::unifies(TypePtr left, TypePtr right, std::string_view context) {
   if ((left->kind == TypeKind::String && right->kind == TypeKind::Bytes) ||
       (left->kind == TypeKind::Bytes && right->kind == TypeKind::String))
     return true;
-  // bytes is compatible with arrays of number/byte, and bytes elements with number
   if ((left->kind == TypeKind::Bytes && right->kind == TypeKind::Array) ||
       (left->kind == TypeKind::Array && right->kind == TypeKind::Bytes)) {
     const TypePtr element = left->kind == TypeKind::Array ? left->element : right->element;
@@ -1374,7 +1337,6 @@ void Checker::checkCallArguments(
   }
 
   for (std::size_t i = 0; i < arguments.size(); ++i) {
-    // Fixed parameters are type-checked; variadic arguments are NOT.
     if (i < fixedParameters) {
       TypePtr expected = function->parameters[i];
       if (expected != nullptr && !unifies(expected, arguments[i].first, "argument"))
@@ -1621,7 +1583,6 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
     return typeContext_.functionType(std::move(parameters), result);
   }
 
-  // Struct type: { fieldType fieldName; ... }
   if (annotation->isStruct) {
     std::vector<std::pair<std::string, TypePtr>> fields;
     fields.reserve(annotation->fields.size());
@@ -1638,14 +1599,12 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
 
   if (annotation->names.empty()) return nullptr;
 
-  // Resolve each name in the annotation
   std::vector<TypePtr> resolved;
   resolved.reserve(annotation->names.size());
   for (std::size_t index = 0; index < annotation->names.size(); ++index) {
     const std::string &name = annotation->names[index];
     TypePtr type = nullptr;
 
-    // Check built-in types
     if (name == "string") type = stringType();
     else if (name == "bool")
       type = booleanType();
@@ -1662,11 +1621,9 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
         type = typeContext_.integerType(32, true);
     } else if (name == "float") {
       if (!annotation->isFloatType) {
-        // Default 64-bit IEEE 754
         type = typeContext_.floatType();
       } else if (annotation->floatTotalBits > 0 && annotation->floatExpBits > 0 &&
                  annotation->floatMantBits > 0) {
-        // Advanced: float<totalBits, expBits, mantBits, signed>
         const std::size_t valueBits = annotation->floatExpBits + annotation->floatMantBits +
                                       (annotation->floatSigned ? 1ULL : 0ULL);
         if (annotation->floatTotalBits < valueBits) {
@@ -1684,17 +1641,16 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
         type = typeContext_.floatType(annotation->floatTotalBits, annotation->floatExpBits,
                                       annotation->floatMantBits, annotation->floatSigned);
       } else {
-        // float<> default 64-bit IEEE 754
         type = typeContext_.floatType();
       }
     } else if (name == "f64") {
-      type = numberType(); // f64 resolves to number kind for arithmetic
+      type = numberType();
     } else if (name == "usize")
       type = typeContext_.integerType(64, false);
     else if (name == "va_list")
-      type = numberType(); // va_list is treated as number-sized
+      type = numberType();
     else if (name == "void")
-      type = nullptr; // void is not a valid variable type
+      type = nullptr;
     else if (name == "auto")
       type = freshVariable();
     else if (name == "null")
@@ -1710,7 +1666,6 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
       if (namedStruct != structTypes_.end()) type = namedStruct->second;
     }
 
-    // Check type aliases (skip for auto and void, which are intentionally null)
     if (type == nullptr && name != "auto" && name != "void") {
       const auto found = typeAliases_.find(name);
       if (found != typeAliases_.end()) {
@@ -1721,12 +1676,10 @@ TypePtr Checker::resolveTypeAnnotation(const std::shared_ptr<reader::TypeExpr> &
       }
     }
 
-    // Apply pointer modifier(s) for each level of pointer depth
     for (int depth : annotation->pointerDepth) {
       for (int i = 0; i < depth; ++i) { type = pointerType(type); }
     }
 
-    // Apply array size modifier to the final member of a union annotation
     if (annotation->isArray && type != nullptr && index + 1 == annotation->names.size()) {
       type = typeContext_.arrayType(type, annotation->arraySize);
     }
@@ -1750,4 +1703,4 @@ TypePtr Checker::BuiltinInference::pointerType(TypePtr pointed) {
   return checker_.typeContext_.pointerType(std::move(pointed));
 }
 
-} // namespace jsmm::types
+}

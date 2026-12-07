@@ -39,10 +39,10 @@ void emitLength(EmitContext &context, const CallExpr &call) {
   context.emitLength(call.arguments[0]);
 }
 
-} // namespace
+}
 
 void declareLength(BuiltinRegistry &registry) {
   registry.declare({"length", false, 1, inferLength, emitLength});
 }
 
-} // namespace jsmm::builtins
+}

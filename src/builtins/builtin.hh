@@ -96,4 +96,4 @@ void declareMemset(BuiltinRegistry &registry);
 void declareMemcmp(BuiltinRegistry &registry);
 void declareLength(BuiltinRegistry &registry);
 
-} // namespace jsmm::builtins
+}

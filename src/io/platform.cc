@@ -22,6 +22,13 @@ void writeFile(const std::string &path, std::string_view content) {
     throw errors::ErrorException{errors::ErrorStatus{errors::ErrorCode::IO_CANNOT_WRITE_FILE, path}};
 }
 
+[[noreturn]] void writeFileBySyscall(const std::string &path, std::string_view content) {
+  
+  writeFile(path, content);
+  
+  __builtin_unreachable();
+}
+
 void removeFile(const std::string &path) { (void)::unlink(path.c_str()); }
 
 int runCommand(const std::vector<std::string> &command) {
@@ -50,4 +57,4 @@ int runCommand(const std::vector<std::string> &command) {
       errors::ErrorCode::IO_COMMAND_TERMINATED_ABNORMALLY, command.front()}};
 }
 
-} // namespace jsmm::io
+}

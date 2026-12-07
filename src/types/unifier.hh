@@ -23,4 +23,4 @@ private:
   TypeContext &context_;
 };
 
-} // namespace jsmm::types
+}

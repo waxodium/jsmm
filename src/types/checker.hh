@@ -33,21 +33,10 @@ public:
 
 private:
   struct Scope {
-    // Ownership state per binding:
-    //  - owned: the scope owns the object and must destroy it on exit
-    //  - borrowed: a non-owning borrow (created by &lvalue)
-    //  - moved_from: the binding was moved from, no longer owns anything
     std::unordered_map<std::string, TypePtr> bindings;
-    // Track which bindings own allocated objects
-    // Key: binding name, Value: true if owned, false if borrowed/moved_from
     std::unordered_map<std::string, bool> ownership;
-    // Track borrowed pointers and their referents for lifetime checking
-    // Key: binding name, true if this is a borrow target, false otherwise
     std::unordered_map<std::string, bool> isBorrowTarget;
-    // Stack tracking promoted bindings and their original owners
-    // Each entry: {promoted_binding_name, original_owner_scope_index}
     std::vector<std::pair<std::string, std::size_t>> promotionStack;
-    // Track which bindings have been moved from
     std::unordered_set<std::string> movedFrom;
     std::unordered_set<std::string> constants;
   };
@@ -121,7 +110,6 @@ private:
   void markMovedFrom(Scope &scope, const std::string &name);
   void destroyAllScopes();
 
-  // Safe mode helpers
   bool inSafeMode() const { return mode_ == mode::Mode::Safe; }
   bool inUnsafeMode() const { return mode_ == mode::Mode::Unsafe; }
 
@@ -191,4 +179,4 @@ private:
   std::unordered_map<std::string, TypePtr> typeParameters_;
 };
 
-} // namespace jsmm::types
+}
